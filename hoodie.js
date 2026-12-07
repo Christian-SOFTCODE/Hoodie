@@ -79,7 +79,7 @@ const timeline = [
         tokens.push({ raw: matchLeading, cls: '', isWord: false, length: matchLeading.length });
       }
       tokens.push({ raw: '//', cls: 'c-com', isWord: false, length: 2 });
-      
+
       const rest = text.slice(matchLeading.length + 2);
       const COMMENT_RE = /(\s+)|([A-Za-z0-9_@'#$\-]+)|([^\s\w]+)/g;
       let m;
@@ -149,7 +149,7 @@ const timeline = [
     const spd = (typeof item.speed === 'number' && item.speed > 0)
       ? item.speed
       : 1.0;
-    
+
     const pause = (typeof item.pause === 'number' && item.pause >= 0)
       ? item.pause
       : 0.4;
@@ -262,12 +262,34 @@ const timeline = [
 
   let audioEl = null;
   let hasAudio = false;
+  let isPaused = false;
+  let pauseOffset = 0;
+  let lastClockPerf = performance.now();
+  let lastFrameTime = performance.now();
+
+  function getCurrentTime() {
+    if (hasAudio && audioEl && !audioEl.paused) {
+      pauseOffset = audioEl.currentTime;
+      lastClockPerf = performance.now(); // keep the fallback clock in sync (no time jump when audio ends)
+      return audioEl.currentTime;
+    }
+    if (isPaused) return pauseOffset;
+    const now = performance.now();
+    const dt = (now - lastClockPerf) / 1000;
+    lastClockPerf = now;
+    pauseOffset += dt * MASTER_SPEED;
+    return pauseOffset;
+  }
 
   if (typeof AUDIO_FILE !== 'undefined' && AUDIO_FILE.trim() !== '') {
     audioEl = new Audio(AUDIO_FILE);
     audioEl.preload = 'auto';
     audioEl.autoplay = true;
     audioEl.playbackRate = MASTER_SPEED;
+
+    audioEl.addEventListener('error', () => {
+      console.warn('Audio file failed to load:', AUDIO_FILE);
+    });
 
     const playAudio = () => {
       audioEl.playbackRate = MASTER_SPEED;
@@ -293,9 +315,15 @@ const timeline = [
       }
     });
 
-    // Instant unlock on first click or tap anywhere
+    // Instant unlock on first click or tap anywhere, synced to current lyric time
     const unlockAudio = () => {
       if (audioEl && audioEl.paused) {
+        const syncedTime = getCurrentTime();
+        if (!Number.isNaN(audioEl.duration) && audioEl.duration > 0) {
+          audioEl.currentTime = Math.min(syncedTime, Math.max(0, audioEl.duration - 0.1));
+        } else {
+          audioEl.currentTime = syncedTime;
+        }
         audioEl.playbackRate = MASTER_SPEED;
         audioEl.play().then(() => {
           hasAudio = true;
@@ -305,25 +333,6 @@ const timeline = [
     window.addEventListener('click', unlockAudio, { once: true });
     window.addEventListener('keydown', unlockAudio, { once: true });
     window.addEventListener('pointerdown', unlockAudio, { once: true });
-  }
-
-  let isPaused = false;
-  let pauseOffset = 0;
-  let lastClockPerf = performance.now();
-  let lastFrameTime = performance.now();
-
-  function getCurrentTime() {
-    if (hasAudio && audioEl && !audioEl.paused) {
-      pauseOffset = audioEl.currentTime;
-      lastClockPerf = performance.now(); // keep the fallback clock in sync (no time jump when audio ends)
-      return audioEl.currentTime;
-    }
-    if (isPaused) return pauseOffset;
-    const now = performance.now();
-    const dt = (now - lastClockPerf) / 1000;
-    lastClockPerf = now;
-    pauseOffset += dt * MASTER_SPEED;
-    return pauseOffset;
   }
 
   let curCamX = 0, curCamY = 0, curCamScale = 1.16;
@@ -437,7 +446,7 @@ const timeline = [
             // CURRENT ACTIVE WORD
             const progress = clamp((currentTime - tok.start) / (tok.end - tok.start), 0, 1);
             const charsToShow = Math.max(1, Math.floor(progress * tok.length));
-            
+
             // Hacker Scramble Effect in Glitch Mode
             if (line.glitch && charsToShow < tok.length && Math.random() > 0.4) {
               const base = tok.raw.slice(0, charsToShow - 1);
